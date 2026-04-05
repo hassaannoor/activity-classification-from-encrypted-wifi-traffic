@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Generated / data — regenerable, don't track in git
+artifacts/model.joblib
+artifacts/label_encoder.joblib
+artifacts/feature_names.json
+artifacts/manuf.txt
+artifacts/
+
+# Large input data — keep local only
+dataset/
+*.pcap
+*.pcapng
+*.csv
+*.arff
