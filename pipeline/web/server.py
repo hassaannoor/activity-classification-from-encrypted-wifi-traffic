@@ -127,6 +127,8 @@ INDEX_HTML = r"""<!doctype html>
 </main>
 <script>
 let selected = null;
+const rowsByMac = new Map();
+let hoveringMacs = false;
 
 function fmtBytes(n) {
   if (n < 1024) return n + " B";
@@ -134,56 +136,108 @@ function fmtBytes(n) {
   return (n/1024/1024).toFixed(1) + "M";
 }
 
+function buildRow(mac) {
+  const tr = document.createElement('tr');
+  tr.className = 'mac-row';
+  tr.dataset.mac = mac;
+  tr.innerHTML = `<td>
+      <span class="vendor"></span>
+      <span class="submac"></span>
+    </td>
+    <td class="num pkts"></td>
+    <td class="num bytes"></td>
+    <td class="num last"></td>`;
+  return tr;
+}
+
+function updateRow(tr, m) {
+  const isPriv = m.vendor === 'Random' || m.vendor === 'Multicast'
+              || m.vendor === 'Unknown' || !m.vendor;
+  const ven = tr.querySelector('.vendor');
+  ven.className = 'vendor' + (isPriv ? ' priv' : '');
+  ven.textContent = m.vendor || 'Unknown';
+  ven.title = m.vendor || 'Unknown';
+  tr.querySelector('.submac').textContent = m.mac;
+  tr.querySelector('.pkts').textContent = m.pkts.toLocaleString();
+  tr.querySelector('.bytes').textContent = fmtBytes(m.bytes);
+  tr.querySelector('.last').textContent = m.last_seen_ago.toFixed(1) + 's';
+  tr.classList.toggle('selected', m.mac === selected);
+}
+
 async function refreshMacs() {
+  // Don't reorder rows under a hovering cursor — that's how clicks land on the wrong MAC.
+  if (hoveringMacs) return;
+  let j;
   try {
     const r = await fetch('/api/macs');
-    const j = await r.json();
-    document.getElementById('status-dot').className = 'dot ' + (j.running ? 'on' : 'off');
-    document.getElementById('status-text').textContent = j.running ? 'capturing' : 'stopped';
-    document.getElementById('source').textContent = j.source || '';
-    const tbody = document.getElementById('mac-tbody');
-    selected = j.target;
-    document.getElementById('target').textContent = selected || '— none —';
-    // Show selected vendor next to target MAC
-    const selRow = j.macs.find(x => x.mac === selected);
-    document.getElementById('target-vendor').textContent =
-      selRow ? `(${selRow.vendor || 'Unknown'})` : '';
-    document.getElementById('clear-btn').style.display = selected ? '' : 'none';
-    tbody.innerHTML = '';
-    for (const m of j.macs) {
-      const tr = document.createElement('tr');
-      tr.className = 'mac-row' + (m.mac === selected ? ' selected' : '');
-      tr.dataset.mac = m.mac;
-      const isPriv = m.vendor === 'Random' || m.vendor === 'Multicast'
-                  || m.vendor === 'Unknown' || !m.vendor;
-      tr.innerHTML = `<td>
-          <span class="vendor${isPriv ? ' priv' : ''}" title="${m.vendor || 'Unknown'}">${m.vendor || 'Unknown'}</span>
-          <span class="submac">${m.mac}</span>
-        </td>
-        <td class="num">${m.pkts.toLocaleString()}</td>
-        <td class="num">${fmtBytes(m.bytes)}</td>
-        <td class="num">${m.last_seen_ago.toFixed(1)}s</td>`;
-      tr.addEventListener('click', () => setTarget(m.mac));
-      tbody.appendChild(tr);
-    }
+    j = await r.json();
   } catch (e) {
     document.getElementById('status-dot').className = 'dot off';
     document.getElementById('status-text').textContent = 'disconnected';
+    return;
+  }
+  document.getElementById('status-dot').className = 'dot ' + (j.running ? 'on' : 'off');
+  document.getElementById('status-text').textContent = j.running ? 'capturing' : 'stopped';
+  document.getElementById('source').textContent = j.source || '';
+  selected = j.target;
+  document.getElementById('target').textContent = selected || '— none —';
+  const selRow = j.macs.find(x => x.mac === selected);
+  document.getElementById('target-vendor').textContent =
+    selRow ? `(${selRow.vendor || 'Unknown'})` : '';
+  document.getElementById('clear-btn').style.display = selected ? '' : 'none';
+
+  const tbody = document.getElementById('mac-tbody');
+  const seen = new Set();
+  let prev = null;
+  for (const m of j.macs) {
+    seen.add(m.mac);
+    let tr = rowsByMac.get(m.mac);
+    if (!tr) {
+      tr = buildRow(m.mac);
+      rowsByMac.set(m.mac, tr);
+    }
+    updateRow(tr, m);
+    // Move into position only if it's not already there.
+    const expectedNext = prev ? prev.nextSibling : tbody.firstChild;
+    if (tr !== expectedNext) {
+      if (prev) prev.after(tr);
+      else tbody.prepend(tr);
+    }
+    prev = tr;
+  }
+  // Drop rows for MACs no longer in the list.
+  for (const [mac, tr] of rowsByMac) {
+    if (!seen.has(mac)) { tr.remove(); rowsByMac.delete(mac); }
   }
 }
 
 async function setTarget(mac) {
+  // Optimistic UI: update highlight + target label immediately so the
+  // click feels instant even while refresh is paused on hover.
+  selected = mac;
+  for (const [m, tr] of rowsByMac) tr.classList.toggle('selected', m === mac);
+  document.getElementById('target').textContent = mac || '— none —';
+  document.getElementById('clear-btn').style.display = mac ? '' : 'none';
   await fetch('/api/target', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
     body: JSON.stringify({mac})
   });
-  selected = mac;
-  refreshMacs();
   refreshPreds();
 }
 
 document.getElementById('clear-btn').addEventListener('click', () => setTarget(null));
+
+// Event delegation: one handler that always reads the MAC from the *current* DOM,
+// immune to stale closures. Combined with diff-update, the right MAC is always
+// selected even if the list reorders.
+const macTbody = document.getElementById('mac-tbody');
+macTbody.addEventListener('click', (e) => {
+  const tr = e.target.closest('tr.mac-row');
+  if (tr && tr.dataset.mac) setTarget(tr.dataset.mac);
+});
+macTbody.addEventListener('mouseenter', () => { hoveringMacs = true; });
+macTbody.addEventListener('mouseleave', () => { hoveringMacs = false; });
 
 async function refreshPreds() {
   try {
