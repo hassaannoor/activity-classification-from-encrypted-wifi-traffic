@@ -28,21 +28,28 @@ class CompletedFlow:
 
 
 class WindowedFlowAggregator:
-    """Tumbling-window flow aggregator keyed by peer MAC.
+    """Tumbling-window flow aggregator.
+
+    By default emits ONE flow per window covering all of the target's
+    traffic regardless of peer. Set per_peer=True to emit one flow per
+    (target, peer) pair instead — useful for diagnostics, but makes the
+    UI noisy because chatty devices produce many predictions per window.
 
     Drive it by calling add_packet() per packet. It returns any flow
     windows that just completed. Call flush() at end-of-stream.
     """
 
     def __init__(self, target_mac: str, window_s: float = 15.0,
-                 min_packets: int = 4):
+                 min_packets: int = 4, per_peer: bool = False):
         self.target_mac = _normalize_mac(target_mac)
         if not self.target_mac:
             raise ValueError("target_mac is required")
         self.window_s = float(window_s)
         # Skip emitting flows with too few packets — they yield degenerate features
         self.min_packets = int(min_packets)
+        self.per_peer = bool(per_peer)
         self.window_start: float | None = None
+        # Always bucket by peer internally so per-peer mode is just a different emit.
         self.buffers: dict[str, list[Packet]] = {}
 
     def add_packet(self, ts: float, length: int, src: str, dst: str) -> list[CompletedFlow]:
@@ -72,11 +79,24 @@ class WindowedFlowAggregator:
     def _emit_current(self) -> list[CompletedFlow]:
         ws = self.window_start or 0.0
         we = ws + self.window_s
-        out = [
-            CompletedFlow(self.target_mac, peer, ws, we, pkts)
-            for peer, pkts in self.buffers.items()
-            if len(pkts) >= self.min_packets
-        ]
+        if self.per_peer:
+            out = [
+                CompletedFlow(self.target_mac, peer, ws, we, pkts)
+                for peer, pkts in self.buffers.items()
+                if len(pkts) >= self.min_packets
+            ]
+        else:
+            # Merge all peer buffers into a single window-wide flow.
+            merged: list[Packet] = []
+            for pkts in self.buffers.values():
+                merged.extend(pkts)
+            merged.sort(key=lambda p: p.ts)
+            n_peers = sum(1 for v in self.buffers.values() if v)
+            out = (
+                [CompletedFlow(self.target_mac, f"*({n_peers} peers)",
+                               ws, we, merged)]
+                if len(merged) >= self.min_packets else []
+            )
         self.buffers.clear()
         return out
 

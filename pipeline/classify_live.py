@@ -26,19 +26,21 @@ from .flow_aggregator import WindowedFlowAggregator, auto_extract
 
 
 def run(iface: str, mac: str, window_s: float, min_packets: int,
-        bpf: str | None) -> None:
+        bpf: str | None, per_peer: bool = False) -> None:
     from scapy.all import sniff  # local import: heavy
     from .classifier import FlowClassifier
 
     clf = FlowClassifier()
+    mode = "per-peer" if per_peer else "all-peers merged"
     print(f"Loaded model. Classes: {clf.classes}")
     print(f"Listening on {iface} | target {mac.lower()} | "
-          f"window {window_s:.0f}s | min_pkts {min_packets}")
+          f"window {window_s:.0f}s | min_pkts {min_packets} | mode: {mode}")
     if bpf:
         print(f"BPF filter: {bpf}")
     print("-" * 80, flush=True)
 
-    agg = WindowedFlowAggregator(target_mac=mac, window_s=window_s, min_packets=min_packets)
+    agg = WindowedFlowAggregator(target_mac=mac, window_s=window_s,
+                                 min_packets=min_packets, per_peer=per_peer)
     counts: Counter[str] = Counter()
 
     def on_packet(pkt):
@@ -86,9 +88,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--bpf", default=None,
                    help="Optional BPF filter (e.g. 'wlan addr1 aa:bb:cc:dd:ee:ff or "
                         "wlan addr2 aa:bb:cc:dd:ee:ff') to reduce kernel→userspace traffic")
+    p.add_argument("--per-peer", action="store_true",
+                   help="Emit one prediction per (target, peer) instead of merging "
+                        "all peers into one prediction per window (default: merged)")
     return p.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
-    run(args.iface, args.mac, args.window, args.min_packets, args.bpf)
+    run(args.iface, args.mac, args.window, args.min_packets, args.bpf,
+        per_peer=args.per_peer)

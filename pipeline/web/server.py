@@ -261,13 +261,18 @@ async function refreshPreds() {
       const vpnP = (p.proba && p.proba.VPN) || 0;
       const div = document.createElement('div');
       div.className = 'pred-row';
-      const peerVendor = p.peer_vendor || 'Unknown';
+      let peerCell;
+      if (p.merged) {
+        peerCell = `<span class="vendor priv" title="all peers merged">${p.peer}</span>`;
+      } else {
+        const peerVendor = p.peer_vendor || 'Unknown';
+        const dim = (peerVendor === 'Random' || peerVendor === 'Unknown') ? ' priv' : '';
+        peerCell = `<span class="vendor${dim}" title="${peerVendor}">${peerVendor}</span>
+                    <span class="submac">${p.peer}</span>`;
+      }
       div.innerHTML = `
         <div>${ws}</div>
-        <div>
-          <span class="vendor${(peerVendor === 'Random' || peerVendor === 'Unknown') ? ' priv' : ''}" title="${peerVendor}">${peerVendor}</span>
-          <span class="submac">${p.peer}</span>
-        </div>
+        <div>${peerCell}</div>
         <div class="num">${p.pkts}</div>
         <div class="bar"><span style="width:${(vpnP*100).toFixed(0)}%"></span></div>
         <div class="label" data-l="${p.label}">${p.label}</div>`;
@@ -289,7 +294,7 @@ refreshPreds();
 # ---------- shared state ----------
 
 class State:
-    def __init__(self, window_s: float, min_packets: int):
+    def __init__(self, window_s: float, min_packets: int, per_peer: bool = False):
         self.lock = threading.Lock()
         self.mac_stats: dict[str, dict] = defaultdict(
             lambda: {"pkts": 0, "bytes": 0, "last_ts": 0.0}
@@ -298,6 +303,7 @@ class State:
         self.aggregator: WindowedFlowAggregator | None = None
         self.window_s = window_s
         self.min_packets = min_packets
+        self.per_peer = per_peer
         self.predictions: deque = deque(maxlen=200)
         self.classifier = None
         self.running = False
@@ -328,11 +334,14 @@ class State:
             return
         for flow in flows:
             label, proba = clf.predict_flow(flow)
+            # In merged mode peer_mac is a synthetic "*(N peers)" tag, not a MAC.
+            is_merged = flow.peer_mac.startswith("*")
             pred = {
                 "window_start": flow.window_start,
                 "window_end": flow.window_end,
                 "peer": flow.peer_mac,
-                "peer_vendor": oui_lookup(flow.peer_mac),
+                "peer_vendor": "" if is_merged else oui_lookup(flow.peer_mac),
+                "merged": is_merged,
                 "pkts": len(flow.packets),
                 "label": label,
                 "proba": dict(zip(clf.classes, proba.tolist()))
@@ -346,7 +355,8 @@ class State:
             self.target_mac = mac
             self.aggregator = (
                 WindowedFlowAggregator(mac, window_s=self.window_s,
-                                       min_packets=self.min_packets)
+                                       min_packets=self.min_packets,
+                                       per_peer=self.per_peer)
                 if mac else None
             )
             self.predictions.clear()
@@ -474,6 +484,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--window", type=float, default=15.0,
                    help="Tumbling window in seconds (default 15)")
     p.add_argument("--min-packets", type=int, default=4)
+    p.add_argument("--per-peer", action="store_true",
+                   help="Emit one prediction per (target, peer) instead of "
+                        "merging all peer traffic into one prediction per "
+                        "window (default: merged, much cleaner UI)")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     return p.parse_args()
@@ -481,7 +495,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    state = State(window_s=args.window, min_packets=args.min_packets)
+    state = State(window_s=args.window, min_packets=args.min_packets,
+                  per_peer=args.per_peer)
 
     from ..classifier import FlowClassifier
     state.set_classifier(FlowClassifier())

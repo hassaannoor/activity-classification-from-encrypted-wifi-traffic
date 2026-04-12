@@ -35,16 +35,20 @@ def list_macs(pcap_path: Path, top_n: int = 20) -> None:
 
 
 def classify(pcap_path: Path, mac: str, window_s: float,
-             min_packets: int, dump_features: Path | None) -> None:
+             min_packets: int, dump_features: Path | None,
+             per_peer: bool = False) -> None:
     from .classifier import FlowClassifier  # lazy: needs trained artifacts
 
     clf = FlowClassifier()
     print(f"Loaded model. Classes: {clf.classes}")
     print(f"Feature schema ({len(clf.feature_names)}): {clf.feature_names}")
-    print(f"Target MAC: {mac.lower()} | window: {window_s:.0f}s | min_pkts: {min_packets}")
+    mode = "per-peer" if per_peer else "all-peers merged"
+    print(f"Target MAC: {mac.lower()} | window: {window_s:.0f}s | "
+          f"min_pkts: {min_packets} | mode: {mode}")
     print("-" * 80)
 
-    agg = WindowedFlowAggregator(target_mac=mac, window_s=window_s, min_packets=min_packets)
+    agg = WindowedFlowAggregator(target_mac=mac, window_s=window_s,
+                                 min_packets=min_packets, per_peer=per_peer)
     label_counts: Counter[str] = Counter()
     feature_rows: list[dict] = []
 
@@ -98,6 +102,9 @@ def parse_args() -> argparse.Namespace:
                    help="Tumbling window in seconds (match your training window; default 15)")
     p.add_argument("--min-packets", type=int, default=4,
                    help="Skip flows with fewer than N packets (default 4)")
+    p.add_argument("--per-peer", action="store_true",
+                   help="Emit one prediction per (target, peer) instead of one "
+                        "per window across all peers (default: merged)")
     p.add_argument("--dump-features", type=Path, default=None,
                    help="Optional path to write per-flow features as CSV (debug)")
     return p.parse_args()
@@ -110,4 +117,5 @@ if __name__ == "__main__":
     else:
         if not args.mac:
             raise SystemExit("--mac is required (or pass --list-macs to discover)")
-        classify(args.pcap, args.mac, args.window, args.min_packets, args.dump_features)
+        classify(args.pcap, args.mac, args.window, args.min_packets,
+                 args.dump_features, per_peer=args.per_peer)
