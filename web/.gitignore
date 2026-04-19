@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vite/
+*.local
+.pnpm-store/
+
+# TypeScript build artifacts
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts

@@ -15,6 +15,12 @@ Thumbs.db
 .idea/
 *.swp
 
+# Node / Vite
+web/node_modules/
+web/dist/
+web/.vite/
+web/.pnpm-store/
+
 # Generated / data — regenerable, don't track in git
 artifacts/model.joblib
 artifacts/label_encoder.joblib

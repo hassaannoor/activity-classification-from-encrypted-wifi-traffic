@@ -16,279 +16,21 @@ Run:
 
 from __future__ import annotations
 import argparse
-import json
 import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+DIST_DIR = REPO_ROOT / "web" / "dist"
 
 from ..flow_aggregator import WindowedFlowAggregator, auto_extract, iter_pcap
 from ..oui import lookup as oui_lookup
 
 
-INDEX_HTML = r"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>Live VPN/Non-VPN Classifier</title>
-<style>
-  :root {
-    --bg: #0d1117; --panel: #161b22; --border: #30363d;
-    --fg: #c9d1d9; --muted: #8b949e; --accent: #58a6ff;
-    --vpn: #f78166; --nonvpn: #56d364;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--fg);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Mono", Menlo, monospace; font-size: 13px; }
-  header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; gap: 16px;
-    align-items: center; background: var(--panel); }
-  header h1 { margin: 0; font-size: 14px; font-weight: 600; }
-  header .status { color: var(--muted); }
-  header .status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-    margin-right: 6px; vertical-align: middle; }
-  .dot.on { background: #56d364; box-shadow: 0 0 6px #56d364; }
-  .dot.off { background: #f85149; }
-  main { display: grid; grid-template-columns: 380px 1fr; height: calc(100vh - 41px); }
-  section { padding: 12px 16px; overflow: auto; }
-  section.left { border-right: 1px solid var(--border); }
-  h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 8px;
-    text-transform: uppercase; letter-spacing: 0.05em; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
-  th { color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--bg); }
-  tr.mac-row { cursor: pointer; }
-  tr.mac-row:hover { background: var(--panel); }
-  tr.mac-row.selected { background: rgba(88,166,255,0.15); }
-  tr.mac-row.selected td:first-child { border-left: 2px solid var(--accent); padding-left: 6px; }
-  td.mac { font-family: ui-monospace, monospace; }
-  td.num { text-align: right; color: var(--muted); }
-  .vendor { font-weight: 600; display: block;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    max-width: 220px; }
-  .vendor.priv { color: var(--muted); font-style: italic; font-weight: 400; }
-  .submac { display: block; font-family: ui-monospace, monospace;
-    font-size: 11px; color: var(--muted); }
-  .pred-row { display: grid;
-    grid-template-columns: 110px 170px 60px 1fr 70px;
-    gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border);
-    font-size: 12px; align-items: center; }
-  .pred-row .label { font-weight: 600; }
-  .pred-row .label.VPN { color: var(--vpn); }
-  .pred-row .label[data-l="Non-VPN"] { color: var(--nonvpn); }
-  .pred-row .bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
-  .pred-row .bar > span { display: block; height: 100%; background: var(--accent); }
-  .summary { display: flex; gap: 16px; margin: 12px 0; }
-  .summary .box { flex: 1; background: var(--panel); border: 1px solid var(--border);
-    border-radius: 6px; padding: 10px; }
-  .summary .box .n { font-size: 22px; font-weight: 600; }
-  .summary .box .lbl { color: var(--muted); font-size: 11px; text-transform: uppercase; }
-  .summary .box.vpn .n { color: var(--vpn); }
-  .summary .box.nonvpn .n { color: var(--nonvpn); }
-  button.clear { background: transparent; border: 1px solid var(--border); color: var(--muted);
-    padding: 4px 10px; border-radius: 4px; font-size: 11px; cursor: pointer; }
-  button.clear:hover { color: var(--fg); border-color: var(--accent); }
-  .empty { color: var(--muted); padding: 20px; text-align: center; font-style: italic; }
-  .target { font-family: ui-monospace, monospace; color: var(--accent); }
-</style>
-</head>
-<body>
-<header>
-  <h1>Live VPN/Non-VPN Classifier</h1>
-  <div class="status">
-    <span id="status-dot" class="dot off"></span>
-    <span id="status-text">connecting…</span>
-  </div>
-  <div class="status" id="source"></div>
-</header>
-<main>
-  <section class="left">
-    <h2>Devices (busiest first)</h2>
-    <table>
-      <thead><tr><th>Vendor / MAC</th><th class="num">Packets</th><th class="num">KB</th><th class="num">last</th></tr></thead>
-      <tbody id="mac-tbody"></tbody>
-    </table>
-  </section>
-  <section class="right">
-    <div style="display:flex; align-items:center; justify-content:space-between;">
-      <h2>Target: <span id="target" class="target">— none —</span>
-        <span id="target-vendor" class="vendor" style="margin-left:6px"></span></h2>
-      <button class="clear" id="clear-btn" style="display:none">Clear target</button>
-    </div>
-    <div class="summary">
-      <div class="box vpn"><div class="n" id="cnt-vpn">0</div><div class="lbl">VPN windows</div></div>
-      <div class="box nonvpn"><div class="n" id="cnt-nv">0</div><div class="lbl">Non-VPN windows</div></div>
-      <div class="box"><div class="n" id="cnt-total">0</div><div class="lbl">total flows</div></div>
-    </div>
-    <h2>Recent windows</h2>
-    <div id="preds"></div>
-  </section>
-</main>
-<script>
-let selected = null;
-const rowsByMac = new Map();
-let hoveringMacs = false;
-
-function fmtBytes(n) {
-  if (n < 1024) return n + " B";
-  if (n < 1024*1024) return (n/1024).toFixed(1);
-  return (n/1024/1024).toFixed(1) + "M";
-}
-
-function buildRow(mac) {
-  const tr = document.createElement('tr');
-  tr.className = 'mac-row';
-  tr.dataset.mac = mac;
-  tr.innerHTML = `<td>
-      <span class="vendor"></span>
-      <span class="submac"></span>
-    </td>
-    <td class="num pkts"></td>
-    <td class="num bytes"></td>
-    <td class="num last"></td>`;
-  return tr;
-}
-
-function updateRow(tr, m) {
-  const isPriv = m.vendor === 'Random' || m.vendor === 'Multicast'
-              || m.vendor === 'Unknown' || !m.vendor;
-  const ven = tr.querySelector('.vendor');
-  ven.className = 'vendor' + (isPriv ? ' priv' : '');
-  ven.textContent = m.vendor || 'Unknown';
-  ven.title = m.vendor || 'Unknown';
-  tr.querySelector('.submac').textContent = m.mac;
-  tr.querySelector('.pkts').textContent = m.pkts.toLocaleString();
-  tr.querySelector('.bytes').textContent = fmtBytes(m.bytes);
-  tr.querySelector('.last').textContent = m.last_seen_ago.toFixed(1) + 's';
-  tr.classList.toggle('selected', m.mac === selected);
-}
-
-async function refreshMacs() {
-  // Don't reorder rows under a hovering cursor — that's how clicks land on the wrong MAC.
-  if (hoveringMacs) return;
-  let j;
-  try {
-    const r = await fetch('/api/macs');
-    j = await r.json();
-  } catch (e) {
-    document.getElementById('status-dot').className = 'dot off';
-    document.getElementById('status-text').textContent = 'disconnected';
-    return;
-  }
-  document.getElementById('status-dot').className = 'dot ' + (j.running ? 'on' : 'off');
-  document.getElementById('status-text').textContent = j.running ? 'capturing' : 'stopped';
-  document.getElementById('source').textContent = j.source || '';
-  selected = j.target;
-  document.getElementById('target').textContent = selected || '— none —';
-  const selRow = j.macs.find(x => x.mac === selected);
-  document.getElementById('target-vendor').textContent =
-    selRow ? `(${selRow.vendor || 'Unknown'})` : '';
-  document.getElementById('clear-btn').style.display = selected ? '' : 'none';
-
-  const tbody = document.getElementById('mac-tbody');
-  const seen = new Set();
-  let prev = null;
-  for (const m of j.macs) {
-    seen.add(m.mac);
-    let tr = rowsByMac.get(m.mac);
-    if (!tr) {
-      tr = buildRow(m.mac);
-      rowsByMac.set(m.mac, tr);
-    }
-    updateRow(tr, m);
-    // Move into position only if it's not already there.
-    const expectedNext = prev ? prev.nextSibling : tbody.firstChild;
-    if (tr !== expectedNext) {
-      if (prev) prev.after(tr);
-      else tbody.prepend(tr);
-    }
-    prev = tr;
-  }
-  // Drop rows for MACs no longer in the list.
-  for (const [mac, tr] of rowsByMac) {
-    if (!seen.has(mac)) { tr.remove(); rowsByMac.delete(mac); }
-  }
-}
-
-async function setTarget(mac) {
-  // Optimistic UI: update highlight + target label immediately so the
-  // click feels instant even while refresh is paused on hover.
-  selected = mac;
-  for (const [m, tr] of rowsByMac) tr.classList.toggle('selected', m === mac);
-  document.getElementById('target').textContent = mac || '— none —';
-  document.getElementById('clear-btn').style.display = mac ? '' : 'none';
-  await fetch('/api/target', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({mac})
-  });
-  refreshPreds();
-}
-
-document.getElementById('clear-btn').addEventListener('click', () => setTarget(null));
-
-// Event delegation: one handler that always reads the MAC from the *current* DOM,
-// immune to stale closures. Combined with diff-update, the right MAC is always
-// selected even if the list reorders.
-const macTbody = document.getElementById('mac-tbody');
-macTbody.addEventListener('click', (e) => {
-  const tr = e.target.closest('tr.mac-row');
-  if (tr && tr.dataset.mac) setTarget(tr.dataset.mac);
-});
-macTbody.addEventListener('mouseenter', () => { hoveringMacs = true; });
-macTbody.addEventListener('mouseleave', () => { hoveringMacs = false; });
-
-async function refreshPreds() {
-  try {
-    const r = await fetch('/api/predictions');
-    const j = await r.json();
-    document.getElementById('cnt-vpn').textContent = j.counts.VPN || 0;
-    document.getElementById('cnt-nv').textContent = j.counts['Non-VPN'] || 0;
-    document.getElementById('cnt-total').textContent = j.predictions.length;
-    const preds = document.getElementById('preds');
-    if (!selected) {
-      preds.innerHTML = '<div class="empty">Select a MAC to begin classification.</div>';
-      return;
-    }
-    if (!j.predictions.length) {
-      preds.innerHTML = '<div class="empty">Waiting for the first window to close…</div>';
-      return;
-    }
-    preds.innerHTML = '';
-    for (const p of j.predictions.slice().reverse()) {
-      const ws = new Date(p.window_start * 1000).toLocaleTimeString();
-      const vpnP = (p.proba && p.proba.VPN) || 0;
-      const div = document.createElement('div');
-      div.className = 'pred-row';
-      let peerCell;
-      if (p.merged) {
-        peerCell = `<span class="vendor priv" title="all peers merged">${p.peer}</span>`;
-      } else {
-        const peerVendor = p.peer_vendor || 'Unknown';
-        const dim = (peerVendor === 'Random' || peerVendor === 'Unknown') ? ' priv' : '';
-        peerCell = `<span class="vendor${dim}" title="${peerVendor}">${peerVendor}</span>
-                    <span class="submac">${p.peer}</span>`;
-      }
-      div.innerHTML = `
-        <div>${ws}</div>
-        <div>${peerCell}</div>
-        <div class="num">${p.pkts}</div>
-        <div class="bar"><span style="width:${(vpnP*100).toFixed(0)}%"></span></div>
-        <div class="label" data-l="${p.label}">${p.label}</div>`;
-      preds.appendChild(div);
-    }
-  } catch (e) { /* ignore */ }
-}
-
-setInterval(refreshMacs, 1500);
-setInterval(refreshPreds, 1000);
-refreshMacs();
-refreshPreds();
-</script>
-</body>
-</html>
-"""
 
 
 # ---------- shared state ----------
@@ -437,12 +179,35 @@ def run_replay(state: State, pcap: Path, speed: float) -> None:
 
 # ---------- Flask app ----------
 
+_BUILD_HINT = (
+    "<pre style='font-family:ui-monospace,monospace;padding:24px;color:#c9d1d9;"
+    "background:#0d1117;line-height:1.6'>"
+    "Web UI not built yet.\n\n"
+    "<b>One-time build:</b>\n"
+    "  cd web &amp;&amp; npm install &amp;&amp; npm run build\n"
+    "  # then refresh this page\n\n"
+    "<b>Dev mode (hot reload):</b>\n"
+    "  cd web &amp;&amp; npm install\n"
+    "  npm run dev   # http://localhost:5173, /api proxied here\n"
+    "</pre>"
+)
+
+
 def make_app(state: State) -> Flask:
-    app = Flask(__name__)
+    # static_url_path='' makes Flask serve files from web/dist/ at the root,
+    # so Vite's <script src='/assets/index-xxxx.js'> resolves directly.
+    app = Flask(
+        __name__,
+        static_folder=str(DIST_DIR) if DIST_DIR.exists() else None,
+        static_url_path="",
+    )
 
     @app.get("/")
     def index():
-        return INDEX_HTML
+        idx = DIST_DIR / "index.html"
+        if idx.exists():
+            return send_from_directory(DIST_DIR, "index.html")
+        return _BUILD_HINT
 
     @app.get("/api/macs")
     def api_macs():

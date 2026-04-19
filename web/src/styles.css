@@ -1,0 +1,206 @@
+:root {
+  --bg: #0d1117;
+  --panel: #161b22;
+  --border: #30363d;
+  --fg: #c9d1d9;
+  --muted: #8b949e;
+  --accent: #58a6ff;
+  --vpn: #f78166;
+  --nonvpn: #56d364;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+header {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  background: var(--panel);
+}
+header h1 { margin: 0; font-size: 14px; font-weight: 600; }
+header .status { color: var(--muted); }
+header .status.muted { color: var(--muted); opacity: 0.85; }
+header .status .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.dot.on  { background: #56d364; box-shadow: 0 0 6px #56d364; }
+.dot.off { background: #f85149; }
+
+main {
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+section {
+  padding: 12px 16px;
+  overflow: auto;
+}
+section.left { border-right: 1px solid var(--border); }
+
+h2 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+th, td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+}
+th {
+  color: var(--muted);
+  font-weight: 500;
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+}
+
+tr.mac-row { cursor: pointer; }
+tr.mac-row:hover { background: var(--panel); }
+tr.mac-row.selected { background: rgba(88, 166, 255, 0.15); }
+tr.mac-row.selected td:first-child {
+  border-left: 2px solid var(--accent);
+  padding-left: 6px;
+}
+
+td.num { text-align: right; color: var(--muted); }
+
+.vendor {
+  font-weight: 600;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+.vendor.priv {
+  color: var(--muted);
+  font-style: italic;
+  font-weight: 400;
+}
+.submac {
+  display: block;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.target-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.target-header h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.target {
+  font-family: ui-monospace, monospace;
+  color: var(--accent);
+}
+.vendor.target-vendor {
+  display: inline;
+  font-weight: 500;
+  color: var(--muted);
+  max-width: none;
+}
+
+.summary {
+  display: flex;
+  gap: 16px;
+  margin: 12px 0;
+}
+.summary .box {
+  flex: 1;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+}
+.summary .box .n { font-size: 22px; font-weight: 600; }
+.summary .box .lbl {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+.summary .box.vpn .n    { color: var(--vpn); }
+.summary .box.nonvpn .n { color: var(--nonvpn); }
+
+.pred-row {
+  display: grid;
+  grid-template-columns: 110px 220px 60px 1fr 70px;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  align-items: center;
+}
+.pred-row .label { font-weight: 600; }
+.pred-row .label[data-l="VPN"]     { color: var(--vpn); }
+.pred-row .label[data-l="Non-VPN"] { color: var(--nonvpn); }
+.pred-row .bar {
+  height: 6px;
+  background: var(--border);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.pred-row .bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+button.clear {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+}
+button.clear:hover { color: var(--fg); border-color: var(--accent); }
+
+.empty {
+  color: var(--muted);
+  padding: 20px;
+  text-align: center;
+  font-style: italic;
+}
