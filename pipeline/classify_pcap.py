@@ -15,18 +15,14 @@ import csv
 from collections import Counter
 from pathlib import Path
 
-from .flow_aggregator import WindowedFlowAggregator, auto_extract, iter_pcap
+from .flow_aggregator import WindowedFlowAggregator, iter_pcap_tuples
 from .iscx_features import extract
 
 
 def list_macs(pcap_path: Path, top_n: int = 20) -> None:
     """Inventory the busiest MACs in a capture so you know what to target."""
     counter: Counter[str] = Counter()
-    for pkt in iter_pcap(str(pcap_path)):
-        info = auto_extract(pkt)
-        if info is None:
-            continue
-        _, length, src, dst = info
+    for _, length, src, dst in iter_pcap_tuples(str(pcap_path)):
         counter[src.lower()] += length
         counter[dst.lower()] += length
     print(f"Top {top_n} MACs by total bytes seen (src+dst):")
@@ -71,11 +67,8 @@ def classify(pcap_path: Path, mac: str, window_s: float,
                 row["_window_start"] = flow.window_start
                 feature_rows.append(row)
 
-    for pkt in iter_pcap(str(pcap_path)):
-        info = auto_extract(pkt)
-        if info is None:
-            continue
-        emit(agg.add_packet(*info))
+    for ts, length, src, dst in iter_pcap_tuples(str(pcap_path)):
+        emit(agg.add_packet(ts, length, src, dst))
     emit(agg.flush())
 
     print("-" * 80)

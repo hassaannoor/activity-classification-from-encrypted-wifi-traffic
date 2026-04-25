@@ -152,8 +152,22 @@ def auto_extract(pkt) -> tuple[float, int, str, str] | None:
 
 
 def iter_pcap(path: str) -> Iterable:
-    """Yield scapy packets from a pcap/pcapng file."""
+    """Yield scapy packets from a pcap/pcapng file.
+    Slow — only use for paths that need full layer dissection. For the
+    hot extraction path (timestamp/length/MAC) prefer iter_pcap_tuples.
+    """
     from scapy.utils import PcapReader
     with PcapReader(path) as rdr:
         for pkt in rdr:
             yield pkt
+
+
+def iter_pcap_tuples(path: str) -> Iterable[tuple[float, int, str, str]]:
+    """Fast iterator: yields (ts, length, src, dst) directly.
+
+    Bypasses scapy's per-frame Packet construction (which dominates CPU
+    on 802.11 captures) by parsing radiotap + MAC headers as raw bytes.
+    Drops broadcast destinations and frames without an addr2.
+    """
+    from .fast_pcap import iter_pcap_fast
+    yield from iter_pcap_fast(path)

@@ -27,7 +27,7 @@ from flask import Flask, jsonify, request, send_from_directory
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DIST_DIR = REPO_ROOT / "web" / "dist"
 
-from ..flow_aggregator import WindowedFlowAggregator, auto_extract, iter_pcap
+from ..flow_aggregator import WindowedFlowAggregator, auto_extract, iter_pcap_tuples
 from ..oui import lookup as oui_lookup
 
 
@@ -152,26 +152,33 @@ def run_live(state: State, iface: str, monitor: bool, bpf: str | None) -> None:
     _sniff(iface=iface, prn=cb, store=False, monitor=monitor, filter=bpf)
 
 
+SLEEP_THRESHOLD_S = 0.005  # only honor pacing gaps >= 5 ms; smaller gaps are processed inline
+
+
 def run_replay(state: State, pcap: Path, speed: float) -> None:
+    """Stream packets out of a pcap at speed× wall-clock.
+
+    Earlier versions called time.sleep() per packet, which blew CPU on
+    bursty captures: at 50× a 100 µs gap becomes a 2 µs sleep, and
+    Python's per-iter overhead (math, syscall, GIL release) ate a core.
+    Now we compute one absolute target_wall per packet and only sleep
+    when we're ahead of schedule by at least SLEEP_THRESHOLD_S.
+    """
     state.running = True
     state.source_descr = f"replay: {pcap.name} @ {speed}×"
     print(f"[capture] pcap replay path={pcap} speed={speed}×")
-    last_pkt_ts: float | None = None
-    last_real_ts: float | None = None
+    t0_pcap: float | None = None
+    t0_wall: float | None = None
     n = 0
-    for pkt in iter_pcap(str(pcap)):
-        info = auto_extract(pkt)
-        if info is None:
-            continue
-        ts = info[0]
-        if last_pkt_ts is not None:
-            pkt_dt = (ts - last_pkt_ts) / speed
-            real_dt = time.time() - (last_real_ts or 0)
-            if pkt_dt > real_dt:
-                time.sleep(pkt_dt - real_dt)
-        last_pkt_ts = ts
-        last_real_ts = time.time()
-        state.on_packet(*info)
+    for ts, length, src, dst in iter_pcap_tuples(str(pcap)):
+        if t0_pcap is None:
+            t0_pcap = ts
+            t0_wall = time.time()
+        target_wall = (ts - t0_pcap) / speed + t0_wall
+        delay = target_wall - time.time()
+        if delay > SLEEP_THRESHOLD_S:
+            time.sleep(delay)
+        state.on_packet(ts, length, src, dst)
         n += 1
     state.running = False
     print(f"[capture] replay finished after {n} usable packets")

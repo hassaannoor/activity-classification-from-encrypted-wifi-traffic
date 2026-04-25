@@ -6,7 +6,7 @@ extraction pipeline end-to-end without needing a trained model.
 from __future__ import annotations
 from pathlib import Path
 
-from .flow_aggregator import WindowedFlowAggregator, auto_extract, iter_pcap
+from .flow_aggregator import WindowedFlowAggregator, iter_pcap_tuples
 from .iscx_features import extract, FEATURE_NAMES
 
 
@@ -23,11 +23,8 @@ def main(pcap: Path, mac: str, window_s: float = 15.0) -> None:
             if len(samples) < 3:
                 samples.append((flow, f))
 
-    for pkt in iter_pcap(str(pcap)):
-        info = auto_extract(pkt)
-        if info is None:
-            continue
-        handle(agg.add_packet(*info))
+    for ts, length, src, dst in iter_pcap_tuples(str(pcap)):
+        handle(agg.add_packet(ts, length, src, dst))
     handle(agg.flush())
 
     print(f"Total flow windows for MAC {mac}: {flows_seen}")
