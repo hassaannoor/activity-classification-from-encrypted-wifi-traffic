@@ -26,7 +26,11 @@ from .flow_aggregator import WindowedFlowAggregator, auto_extract
 
 
 def run(iface: str, mac: str, window_s: float, min_packets: int,
-        bpf: str | None, per_peer: bool = False) -> None:
+        bpf: str | None, per_peer: bool = False, monitor: bool = True) -> None:
+    # macOS native BPF doesn't support monitor mode — route through libpcap.
+    from scapy.config import conf
+    if monitor:
+        conf.use_pcap = True
     from scapy.all import sniff  # local import: heavy
     from .classifier import FlowClassifier
 

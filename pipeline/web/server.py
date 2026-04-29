@@ -138,18 +138,32 @@ class State:
 # ---------- capture sources ----------
 
 def run_live(state: State, iface: str, monitor: bool, bpf: str | None) -> None:
-    from scapy.all import sniff  # noqa: F401  ensure scapy import errors surface
+    # On macOS scapy talks to BPF natively, which can't do monitor mode.
+    # Flipping use_pcap routes through libpcap (ships with Wireshark and is
+    # in /usr/lib on macOS by default) which does support it.
+    from scapy.config import conf
+    if monitor:
+        conf.use_pcap = True
+    from scapy.all import sniff
     state.running = True
     state.source_descr = f"live: {iface}" + (" (monitor)" if monitor else "")
-    print(f"[capture] live sniff iface={iface} monitor={monitor} bpf={bpf!r}")
+    print(f"[capture] live sniff iface={iface} monitor={monitor} "
+          f"bpf={bpf!r} use_pcap={conf.use_pcap}")
 
     def cb(pkt):
         info = auto_extract(pkt)
         if info is not None:
             state.on_packet(*info)
 
-    from scapy.all import sniff as _sniff
-    _sniff(iface=iface, prn=cb, store=False, monitor=monitor, filter=bpf)
+    try:
+        sniff(iface=iface, prn=cb, store=False, monitor=monitor, filter=bpf)
+    except Exception as e:
+        state.running = False
+        print(f"[capture] live sniff failed: {e}")
+        if "libpcap" in str(e).lower() or "use_pcap" in str(e).lower():
+            print("[capture] hint: install libpcap "
+                  "(macOS: comes with Wireshark; or `brew install libpcap`)")
+        raise
 
 
 SLEEP_THRESHOLD_S = 0.005  # only honor pacing gaps >= 5 ms; smaller gaps are processed inline
