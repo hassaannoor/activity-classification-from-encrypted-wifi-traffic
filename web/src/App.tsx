@@ -13,6 +13,7 @@ export default function App() {
   const [predictions, setPredictions] = useState<Prediction[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [connected, setConnected] = useState(true);
+  const [windowS, setWindowS] = useState<number>(15);
 
   // Pause MAC-list refresh while the cursor is hovering the table so rows
   // can't reorder out from under a click. A ref (not state) avoids
@@ -27,6 +28,7 @@ export default function App() {
       setSelected(j.target);
       setRunning(j.running);
       setSource(j.source);
+      setWindowS(j.window_s);
       setConnected(true);
     } catch {
       setConnected(false);
@@ -56,8 +58,13 @@ export default function App() {
 
   const handleSelect = useCallback(
     async (mac: string | null) => {
-      // Optimistic — instant highlight while POST resolves.
+      // Optimistic UI: highlight + clear stale predictions/summary immediately.
+      // Without this, the previous target's predictions linger until the next
+      // /api/predictions poll lands (~1 s), looking like the new target is
+      // already classified.
       setSelected(mac);
+      setPredictions([]);
+      setCounts({});
       try {
         await setTarget(mac);
         pollPreds();
@@ -91,6 +98,7 @@ export default function App() {
             targetVendor={selectedRow?.vendor}
             predictions={predictions}
             counts={counts}
+            windowS={windowS}
             onClear={() => handleSelect(null)}
           />
         </section>

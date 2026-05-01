@@ -90,7 +90,11 @@ class State:
                 if proba is not None else {},
             }
             with self.lock:
-                self.predictions.append(pred)
+                # If the user switched targets between flow-emit and now,
+                # `agg` is stale — drop the prediction so we don't pollute
+                # the new target's window list.
+                if self.aggregator is agg:
+                    self.predictions.append(pred)
 
     def set_target(self, mac: str | None) -> None:
         with self.lock:

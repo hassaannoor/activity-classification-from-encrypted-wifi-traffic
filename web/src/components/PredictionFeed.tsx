@@ -5,6 +5,7 @@ interface Props {
   targetVendor?: string;
   predictions: Prediction[];
   counts: Record<string, number>;
+  windowS: number;
   onClear: () => void;
 }
 
@@ -31,7 +32,7 @@ function PeerCell({ p }: { p: Prediction }) {
 }
 
 export function PredictionFeed({
-  target, targetVendor, predictions, counts, onClear,
+  target, targetVendor, predictions, counts, windowS, onClear,
 }: Props) {
   const reversed = [...predictions].reverse();
   return (
@@ -71,7 +72,11 @@ export function PredictionFeed({
           <div className="empty">Select a MAC to begin classification.</div>
         )}
         {target && reversed.length === 0 && (
-          <div className="empty">Waiting for the first window to close…</div>
+          <div className="empty waiting">
+            <div className="spinner" aria-label="loading" />
+            <div>Buffering packets for the new target…</div>
+            <div className="hint">First prediction lands after a {windowS}s window closes.</div>
+          </div>
         )}
         {reversed.map((p, i) => {
           const ws = new Date(p.window_start * 1000).toLocaleTimeString();
